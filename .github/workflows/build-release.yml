@@ -1,0 +1,52 @@
+name: Build release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore binary assets carried as base64
+        run: base64 -d app/src/main/res/drawable-nodpi/dev_avatar.png.b64 > app/src/main/res/drawable-nodpi/dev_avatar.png
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+
+      - name: Decode signing keystore from secret
+        env:
+          WAMDA_KEYSTORE_B64: ${{ secrets.WAMDA_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$WAMDA_KEYSTORE_B64" ]; then echo "Missing secret WAMDA_KEYSTORE_B64"; exit 1; fi
+          echo "$WAMDA_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/wamda-release.jks"
+
+      - name: Build signed release APK
+        env:
+          WAMDA_KEYSTORE: ${{ runner.temp }}/wamda-release.jks
+          WAMDA_KS_PASS: ${{ secrets.WAMDA_KS_PASS }}
+        run: gradle assembleRelease --console=plain
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk wamda-1.2.apk
+          gh release create v1.2 wamda-1.2.apk --title "Wamda 1.2" --notes "Notification blink fix: repeated messages in the same chat now blink again." || gh release upload v1.2 wamda-1.2.apk --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wamda-1.2
+          path: wamda-1.2.apk
